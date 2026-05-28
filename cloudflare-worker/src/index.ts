@@ -137,11 +137,15 @@ function parseAppraisal(text: string, fallbackCurrency?: string): Appraisal | nu
       estimatedValue,
       replacementValue,
       currency: typeof raw.currency === "string" && raw.currency ? raw.currency : (fallbackCurrency ?? "USD"),
-      summary: typeof raw.summary === "string" ? raw.summary : "",
+      summary: typeof raw.summary === "string" ? stripCitations(raw.summary) : "",
     };
   } catch {
     return null;
   }
+}
+
+function stripCitations(text: string): string {
+  return text.replace(/<\/?cite[^>]*>/g, "");
 }
 
 function corsHeaders(): Record<string, string> {
