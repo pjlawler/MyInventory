@@ -1,0 +1,6 @@
+name = "myinventory-appraisal"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+
+# ANTHROPIC_API_KEY is provided as an encrypted secret, not here.
+# Set it with:  wrangler secret put ANTHROPIC_API_KEY
