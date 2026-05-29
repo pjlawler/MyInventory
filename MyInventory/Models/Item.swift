@@ -11,6 +11,7 @@ final class Item {
     var conditionRaw: String = Condition.excellent.rawValue
     var purchasePrice: Double = 0
     var replacementPrice: Double = 0
+    var currentValue: Double = 0
     var currencyCode: String = "USD"
     var purchaseDate: Date? = nil
     var vendor: String = ""
@@ -29,6 +30,9 @@ final class Item {
 
     @Relationship(deleteRule: .cascade, inverse: \ItemPhoto.item)
     var photos: [ItemPhoto]? = []
+
+    @Relationship(deleteRule: .cascade, inverse: \MyDocument.item)
+    var documents: [MyDocument]? = []
 
     var location: InventoryLocation?
     var category: InventoryCategory?
@@ -99,4 +103,12 @@ final class Item {
     }
 
     var hasAppraisal: Bool { appraisalDate != nil }
+
+    var certificateDocument: MyDocument? {
+        (documents ?? []).first { $0.kind == .certificate }
+    }
+
+    var warrantyDocument: MyDocument? {
+        (documents ?? []).first { $0.kind == .warranty }
+    }
 }

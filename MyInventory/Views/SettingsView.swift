@@ -14,6 +14,14 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Tags") {
+                NavigationLink {
+                    TagManagementView()
+                } label: {
+                    Label("Manage Tags", systemImage: "tag")
+                }
+            }
+
             Section {
                 Toggle(
                     "Require \(lock.biometryLabel) to open",

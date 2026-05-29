@@ -8,11 +8,13 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            InventoryListView()
-                .task {
-                    SeedData.seedIfNeeded(context: modelContext)
-                    SeedData.deduplicate(context: modelContext)
-                }
+            NavigationStack {
+                DashboardView()
+            }
+            .task {
+                SeedData.seedIfNeeded(context: modelContext)
+                SeedData.deduplicate(context: modelContext)
+            }
 
             if lock.isEnabled && lock.isLocked {
                 LockScreenView(lock: lock)

@@ -25,6 +25,7 @@ struct ItemEditView: View {
     @State private var condition: Condition = .excellent
     @State private var purchasePrice: Double = 0
     @State private var replacementPrice: Double = 0
+    @State private var currentValue: Double = 0
     @State private var currencyCode: String = Locale.current.currency?.identifier ?? "USD"
     @State private var hasPurchaseDate: Bool = false
     @State private var purchaseDate: Date = Date()
@@ -276,6 +277,7 @@ struct ItemEditView: View {
     @ViewBuilder
     private var valueSection: some View {
         Section("Value") {
+            priceField(title: "Current value", value: $currentValue)
             priceField(title: "Purchase", value: $purchasePrice)
             priceField(title: "Replacement", value: $replacementPrice)
             TextField("Vendor / Store", text: $vendor)
@@ -309,7 +311,7 @@ struct ItemEditView: View {
             TagInputView(
                 tagNames: $tagNames,
                 newTagText: $newTagText,
-                suggestions: tagSuggestions
+                allTags: allTags
             )
         }
     }
@@ -320,11 +322,6 @@ struct ItemEditView: View {
             TextField("Notes", text: $notes, axis: .vertical)
                 .lineLimit(3...8)
         }
-    }
-
-    private var tagSuggestions: [String] {
-        let existing = Set(tagNames.map { $0.lowercased() })
-        return allTags.map { $0.name }.filter { !existing.contains($0.lowercased()) }
     }
 
     @ViewBuilder
@@ -391,6 +388,7 @@ struct ItemEditView: View {
         condition = item.condition
         purchasePrice = item.purchasePrice
         replacementPrice = item.replacementPrice
+        currentValue = item.currentValue
         currencyCode = item.currencyCode
         vendor = item.vendor
         notes = item.notes
@@ -510,6 +508,7 @@ struct ItemEditView: View {
                 category: category
             )
             modelContext.insert(item)
+            item.currentValue = currentValue
             item.tags = resolvedTags
             applyPhotos(to: item)
             savedItem = item
@@ -522,6 +521,7 @@ struct ItemEditView: View {
             item.condition = condition
             item.purchasePrice = purchasePrice
             item.replacementPrice = replacementPrice
+            item.currentValue = currentValue
             item.currencyCode = currencyCode
             item.purchaseDate = hasPurchaseDate ? purchaseDate : nil
             item.vendor = vendor
@@ -608,7 +608,7 @@ struct ItemEditView: View {
 struct TagInputView: View {
     @Binding var tagNames: [String]
     @Binding var newTagText: String
-    let suggestions: [String]
+    let allTags: [Tag]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -616,18 +616,15 @@ struct TagInputView: View {
                 FlowLayout(spacing: 6) {
                     ForEach(tagNames, id: \.self) { name in
                         HStack(spacing: 4) {
-                            Text("#\(name)").font(.caption)
+                            TagChipView(name: name, color: colorFor(name))
                             Button {
                                 tagNames.removeAll { $0 == name }
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
                     }
                 }
             }
@@ -643,15 +640,11 @@ struct TagInputView: View {
             if !filteredSuggestions.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(filteredSuggestions, id: \.self) { suggestion in
+                        ForEach(filteredSuggestions) { tag in
                             Button {
-                                addUnique(suggestion)
+                                addUnique(tag.name)
                             } label: {
-                                Text("#\(suggestion)")
-                                    .font(.caption)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.secondary.opacity(0.12), in: Capsule())
+                                TagChipView(name: tag.name, color: tag.color)
                             }
                             .buttonStyle(.plain)
                         }
@@ -661,10 +654,19 @@ struct TagInputView: View {
         }
     }
 
-    private var filteredSuggestions: [String] {
+    private var filteredSuggestions: [Tag] {
         let query = newTagText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if query.isEmpty { return Array(suggestions.prefix(8)) }
-        return suggestions.filter { $0.lowercased().contains(query) }.prefix(8).map { $0 }
+        let selected = Set(tagNames.map { $0.lowercased() })
+        let unused = allTags.filter { !selected.contains($0.name.lowercased()) }
+        let pool = query.isEmpty
+            ? unused
+            : unused.filter { $0.name.lowercased().contains(query) }
+        return Array(pool.prefix(8))
+    }
+
+    private func colorFor(_ name: String) -> TagColor {
+        let lower = name.lowercased()
+        return allTags.first { $0.name.lowercased() == lower }?.color ?? .blue
     }
 
     private func commit() {

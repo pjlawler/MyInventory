@@ -1,13 +1,24 @@
 import SwiftUI
 import SwiftData
+import PhotosUI
+import UniformTypeIdentifiers
 
 struct ItemDetailView: View {
     @Bindable var item: Item
     @Environment(\.modelContext) private var modelContext
     @State private var showingEdit = false
     @State private var fullScreenPhoto: ItemPhoto?
-    @State private var isAppraising = false
-    @State private var appraisalError: String?
+    @State private var showingAppraisal = false
+
+    @State private var addingDocumentKind: DocumentKind?
+    @State private var scannerKind: DocumentKind?
+    @State private var cameraKind: DocumentKind?
+    @State private var fileImporterKind: DocumentKind?
+    @State private var showingFileImporter = false
+    @State private var photoPickerKind: DocumentKind?
+    @State private var showingPhotoPicker = false
+    @State private var photoPickerItems: [PhotosPickerItem] = []
+    @State private var viewingDocument: MyDocument?
 
     var body: some View {
         ScrollView {
@@ -18,7 +29,8 @@ struct ItemDetailView: View {
 
                 summarySection
                 pricingSection
-                appraisalSection
+                appraisalCTA
+                documentsSection
 
                 if !item.modelNumber.isEmpty || !item.serialNumber.isEmpty || !item.vendor.isEmpty || item.purchaseDate != nil || item.warrantyExpires != nil {
                     identitySection
@@ -39,14 +51,10 @@ struct ItemDetailView: View {
                 if !item.tagList.isEmpty {
                     Section {
                         FlexibleWrap(items: item.tagList) { tag in
-                            Text("#\(tag.name)")
-                                .font(.caption)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.secondary.opacity(0.15), in: Capsule())
+                            TagChipView(name: tag.name, color: tag.color)
                         }
                     } header: {
-                        sectionHeader("Tags", icon: "number")
+                        sectionHeader("Tags", icon: "tag")
                     }
                 }
             }
@@ -69,101 +77,220 @@ struct ItemDetailView: View {
         .sheet(item: $fullScreenPhoto) { photo in
             PhotoViewer(photo: photo)
         }
-        .alert(
-            "Appraisal Error",
+        .sheet(isPresented: $showingAppraisal) {
+            AppraisalDetailView(item: item)
+        }
+        .confirmationDialog(
+            "Add \(addingDocumentKind?.displayName ?? "Document")",
             isPresented: Binding(
-                get: { appraisalError != nil },
-                set: { if !$0 { appraisalError = nil } }
-            )
+                get: { addingDocumentKind != nil },
+                set: { if !$0 { addingDocumentKind = nil } }
+            ),
+            titleVisibility: .visible
         ) {
-            Button("OK", role: .cancel) { appraisalError = nil }
-        } message: {
-            Text(appraisalError ?? "")
+            if DocumentScannerAvailability.isSupported {
+                Button("Scan Document") {
+                    let kind = addingDocumentKind
+                    addingDocumentKind = nil
+                    scannerKind = kind
+                }
+            }
+            if CameraImagePickerAvailability.isSupported {
+                Button("Take Photo") {
+                    let kind = addingDocumentKind
+                    addingDocumentKind = nil
+                    cameraKind = kind
+                }
+            }
+            Button("Choose from Library") {
+                let kind = addingDocumentKind
+                addingDocumentKind = nil
+                photoPickerKind = kind
+                showingPhotoPicker = true
+            }
+            Button("Choose from Files") {
+                let kind = addingDocumentKind
+                addingDocumentKind = nil
+                fileImporterKind = kind
+                showingFileImporter = true
+            }
+        }
+#if os(iOS)
+        .sheet(item: $scannerKind) { kind in
+            DocumentScannerView(
+                onScan: { data in
+                    scannerKind = nil
+                    ingest(kind: kind, data: data, mimeType: "application/pdf")
+                },
+                onCancel: { scannerKind = nil }
+            )
+            .ignoresSafeArea()
+        }
+        .sheet(item: $cameraKind) { kind in
+            CameraImagePicker(
+                onCapture: { data in
+                    cameraKind = nil
+                    ingest(kind: kind, data: data, mimeType: "image/jpeg")
+                },
+                onCancel: { cameraKind = nil }
+            )
+            .ignoresSafeArea()
+        }
+#endif
+        .photosPicker(
+            isPresented: $showingPhotoPicker,
+            selection: $photoPickerItems,
+            maxSelectionCount: 1,
+            matching: .images
+        )
+        .onChange(of: photoPickerItems) { _, newItems in
+            processPickedPhoto(newItems)
+        }
+        .fileImporter(
+            isPresented: $showingFileImporter,
+            allowedContentTypes: [.pdf, .image]
+        ) { result in
+            let kind = fileImporterKind
+            fileImporterKind = nil
+            guard let kind, case .success(let url) = result,
+                  let loaded = DocumentFileLoader.load(url: url) else { return }
+            ingest(kind: kind, data: loaded.data, mimeType: loaded.mimeType)
+        }
+        .sheet(item: $viewingDocument) { doc in
+            DocumentViewerView(
+                document: doc,
+                onReplace: { addingDocumentKind = doc.kind },
+                onDelete: { deleteDocument(doc) }
+            )
         }
     }
 
-    private var appraisalCurrency: String {
-        item.appraisalCurrencyCode.isEmpty ? item.currencyCode : item.appraisalCurrencyCode
+    private var documentsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("Documents", icon: "folder")
+            documentSlotRow(kind: .certificate, document: item.certificateDocument)
+            documentSlotRow(kind: .warranty, document: item.warrantyDocument)
+        }
     }
 
-    private var appraisalSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("AI Appraisal", icon: "sparkles")
-                .padding(.bottom, 8)
-
-            if item.hasAppraisal {
-                HStack(spacing: 12) {
-                    priceCard(title: "Est. Value", amount: item.appraisalEstimatedValue, code: appraisalCurrency)
-                    priceCard(title: "Est. Replacement", amount: item.appraisalReplacementValue, code: appraisalCurrency)
-                }
-                if let date = item.appraisalDate {
-                    Text("Appraised \(date.formatted(date: .abbreviated, time: .omitted))")
+    private func documentSlotRow(kind: DocumentKind, document: MyDocument?) -> some View {
+        Button {
+            if let document {
+                viewingDocument = document
+            } else {
+                addingDocumentKind = kind
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: kind.symbolName)
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(kind.displayName)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(slotSubtitle(kind: kind, document: document))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .padding(.top, 6)
+                        .lineLimit(1)
                 }
-                if !item.appraisalSummary.isEmpty {
-                    Text(appraisalAttributed(item.appraisalSummary))
-                        .font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 10)
+                Spacer()
+                if document == nil {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
-            } else {
-                Text("Estimate this item's current and replacement value using AI, grounded in current market data.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            Button {
-                runAppraisal()
-            } label: {
-                HStack {
-                    if isAppraising {
-                        ProgressView()
-                        Text("Appraising…")
-                    } else {
-                        Image(systemName: "sparkles")
-                        Text(item.hasAppraisal ? "Re-appraise with AI" : "Appraise with AI")
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(isAppraising)
-            .padding(.top, 12)
+            .padding(12)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         }
+        .buttonStyle(.plain)
     }
 
-    private func appraisalAttributed(_ string: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: string,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(string)
+    private func slotSubtitle(kind: DocumentKind, document: MyDocument?) -> String {
+        if let document {
+            let label = document.isPDF ? "PDF" : "Image"
+            return document.title.isEmpty ? label : "\(label) · \(document.title)"
+        }
+        return "Add a \(kind.displayName.lowercased())"
     }
 
-    private func runAppraisal() {
-        isAppraising = true
+    private func ingest(kind: DocumentKind, data: Data, mimeType: String) {
+        DocumentService.ingest(
+            kind: kind,
+            data: data,
+            mimeType: mimeType,
+            item: item,
+            context: modelContext
+        )
+    }
+
+    private func deleteDocument(_ document: MyDocument) {
+        DocumentService.delete(document, context: modelContext)
+    }
+
+    private func processPickedPhoto(_ items: [PhotosPickerItem]) {
+        guard let kind = photoPickerKind, let picker = items.first else { return }
         Task {
             do {
-                let result = try await AppraisalService.appraise(item)
+                let data = try await picker.loadTransferable(type: Data.self)
                 await MainActor.run {
-                    item.appraisalEstimatedValue = result.estimatedValue
-                    item.appraisalReplacementValue = result.replacementValue
-                    item.appraisalCurrencyCode = result.currency
-                    item.appraisalSummary = result.summary
-                    item.appraisalDate = Date()
-                    item.updatedAt = Date()
-                    try? modelContext.save()
-                    isAppraising = false
+                    if let data {
+                        ingest(kind: kind, data: data, mimeType: "image/jpeg")
+                    }
+                    photoPickerItems.removeAll()
+                    photoPickerKind = nil
                 }
             } catch {
                 await MainActor.run {
-                    appraisalError = error.localizedDescription
-                    isAppraising = false
+                    photoPickerItems.removeAll()
+                    photoPickerKind = nil
                 }
             }
         }
+    }
+
+    private var appraisalCTA: some View {
+        Button {
+            showingAppraisal = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "sparkles")
+                    .font(.title3)
+                    .foregroundStyle(.purple)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("AI Appraisal")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(appraisalCTASubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var appraisalCTASubtitle: String {
+        guard item.hasAppraisal, let date = item.appraisalDate else {
+            return "Estimate this item's value with AI"
+        }
+        let currency = item.appraisalCurrencyCode.isEmpty ? item.currencyCode : item.appraisalCurrencyCode
+        let amount = item.appraisalEstimatedValue.formatted(.currency(code: currency))
+        return "\(amount) · \(date.formatted(date: .abbreviated, time: .omitted))"
     }
 
     private func photoStrip(_ photos: [ItemPhoto]) -> some View {
@@ -201,14 +328,67 @@ struct ItemDetailView: View {
     }
 
     private var pricingSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
             sectionHeader("Value", icon: "dollarsign.circle")
-                .padding(.bottom, 8)
+            currentValueCard
             HStack(spacing: 12) {
                 priceCard(title: "Purchase", amount: item.purchasePrice, code: item.currencyCode)
-                priceCard(title: "Replacement", amount: item.replacementPrice, code: item.currencyCode)
+                priceCard(title: "Replacement", amount: item.replacementPrice, code: item.currencyCode) {
+                    if item.hasAppraisal {
+                        Button {
+                            applyAppraisalAsReplacementValue()
+                        } label: {
+                            Image(systemName: "sparkles")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
             }
         }
+    }
+
+    private func applyAppraisalAsReplacementValue() {
+        guard item.hasAppraisal else { return }
+        item.replacementPrice = item.appraisalReplacementValue
+        item.updatedAt = Date()
+        try? modelContext.save()
+    }
+
+    private var currentValueCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Current Value")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if item.hasAppraisal {
+                    Button {
+                        applyAppraisalAsCurrentValue()
+                    } label: {
+                        Label("Use AI", systemImage: "sparkles")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            Text(item.currentValue, format: .currency(code: item.currencyCode))
+                .font(.largeTitle.weight(.bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func applyAppraisalAsCurrentValue() {
+        guard item.hasAppraisal else { return }
+        item.currentValue = item.appraisalEstimatedValue
+        item.updatedAt = Date()
+        try? modelContext.save()
     }
 
     private var identitySection: some View {
@@ -271,11 +451,20 @@ struct ItemDetailView: View {
         .background(Color.secondary.opacity(0.12), in: Capsule())
     }
 
-    private func priceCard(title: String, amount: Double, code: String) -> some View {
+    private func priceCard<Accessory: View>(
+        title: String,
+        amount: Double,
+        code: String,
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() }
+    ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                accessory()
+            }
             Text(amount, format: .currency(code: code))
                 .font(.title3.weight(.semibold))
         }

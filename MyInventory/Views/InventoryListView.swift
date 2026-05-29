@@ -44,41 +44,39 @@ struct InventoryListView: View {
     @State private var showingSettings = false
 
     var body: some View {
-        NavigationStack {
-            content
-                .navigationTitle("Inventory")
-                .searchable(text: $searchText, prompt: "Search name, model, serial, notes, tags")
-                .toolbar { toolbarContent }
-                .sheet(isPresented: $showingAddItem) {
-                    NavigationStack {
-                        ItemEditView(mode: .create)
-                    }
+        content
+            .navigationTitle("My Items")
+            .searchable(text: $searchText, prompt: "Search name, model, serial, notes, tags")
+            .toolbar { toolbarContent }
+            .sheet(isPresented: $showingAddItem) {
+                NavigationStack {
+                    ItemEditView(mode: .create)
                 }
-                .sheet(isPresented: $showingLocations) {
-                    NavigationStack {
-                        LocationsView()
-                    }
+            }
+            .sheet(isPresented: $showingLocations) {
+                NavigationStack {
+                    LocationsView()
                 }
-                .sheet(isPresented: $showingCategories) {
-                    NavigationStack {
-                        CategoriesView()
-                    }
+            }
+            .sheet(isPresented: $showingCategories) {
+                NavigationStack {
+                    CategoriesView()
                 }
-                .sheet(isPresented: $showingReports) {
-                    NavigationStack {
-                        ReportsView(
-                            availableItems: filteredItems,
-                            filterDescription: filterDescription,
-                            currencyCode: dominantCurrencyCode
-                        )
-                    }
+            }
+            .sheet(isPresented: $showingReports) {
+                NavigationStack {
+                    ReportsView(
+                        availableItems: filteredItems,
+                        filterDescription: filterDescription,
+                        currencyCode: dominantCurrencyCode
+                    )
                 }
-                .sheet(isPresented: $showingSettings) {
-                    NavigationStack {
-                        SettingsView()
-                    }
+            }
+            .sheet(isPresented: $showingSettings) {
+                NavigationStack {
+                    SettingsView()
                 }
-        }
+            }
     }
 
     private var filterDescription: String {

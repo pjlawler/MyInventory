@@ -16,7 +16,8 @@ struct MyInventoryApp: App {
             ItemPhoto.self,
             InventoryLocation.self,
             InventoryCategory.self,
-            Tag.self
+            Tag.self,
+            MyDocument.self
         ])
 
         let privateConfig = ModelConfiguration(
