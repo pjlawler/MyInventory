@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
 
     @Bindable private var prefs = NotificationPreferences.shared
+    @Bindable private var lock = AppLockManager.shared
     @State private var authState: WarrantyNotifier.AuthorizationState = .notDetermined
     @State private var isRescheduling = false
 
@@ -13,6 +14,22 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle(
+                    "Require \(lock.biometryLabel) to open",
+                    isOn: Binding(get: { lock.isEnabled }, set: { lock.setEnabled($0) })
+                )
+                .disabled(!lock.canAuthenticate)
+            } header: {
+                Text("Security")
+            } footer: {
+                if lock.canAuthenticate {
+                    Text("MyInventory will ask for \(lock.biometryLabel) when you open the app or return to it.")
+                } else {
+                    Text("Set up Face ID, Touch ID, or a device passcode in the system Settings app to use this.")
+                }
+            }
+
             Section("Warranty Reminders") {
                 Toggle("Enable warranty reminders", isOn: $prefs.warrantyRemindersEnabled)
 

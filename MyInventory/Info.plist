@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>MyInventory uses the camera to take photos of your inventory items and receipts, and to scan barcodes.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>MyInventory uses Face ID to unlock the app and keep your inventory private.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
